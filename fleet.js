@@ -72,6 +72,8 @@
           formation: u.formation || 'line',
           mvLeft: 0, acted: false, routed: false, dead: false,
           isFlagship: u.cls === 'flagship',
+          squadron: cls.squadron || null,     // 'interceptor' / 'attacker'：此單位是艦載機中隊
+          sorties: cls.squadron ? 4 : 0,      // 滯空回合數，耗盡即返艦
           objective: u.objective || null
         });
       });
@@ -181,6 +183,7 @@
 
       const cover = this.terrainAt(target).cover || 0;
       let dmg = stA.atk * facetMult / stD.defMult * (1 - cover);
+      dmg *= this.crossTypeMult(u, target);
 
       // 集火指揮（霍斯特）
       if (u.side === 'player' && this.scn.playerCommander === 'horst') {
@@ -192,6 +195,23 @@
       if (d > 1) dmg *= (1 - (d - 1) * 0.06);
 
       return { dmg: Math.max(1, dmg), facet, facetMult };
+    }
+
+    /* 艦種相剋：艦載機與艦艇之間的攻擊效率差異
+     * 攻擊機掛載對艦兵器 → 對艦有效、對機無力
+     * 攔截機專打艦載機 → 對機有效、對艦幾乎無效
+     * 艦砲難以命中高速小目標；空母與驅逐艦的對空火力較佳
+     */
+    crossTypeMult(a, t) {
+      const aSq = a.squadron, tSq = t.squadron;
+      if (aSq && !tSq) return aSq === 'attacker' ? 1.00 : 0.40;
+      if (aSq && tSq) return aSq === 'interceptor' ? 1.60 : 0.60;
+      if (!aSq && tSq) {
+        if (a.cls === 'carrier' || a.cls === 'destroyer') return 0.85;
+        if (a.cls === 'fortress') return 0.70;
+        return 0.45;
+      }
+      return 1;
     }
 
     /* 自假想格射擊的期望傷害（不含隨機項），供 AI 使用 */
@@ -216,6 +236,7 @@
       u.mvLeft = 0;
 
       const res = { dmg, facet, facetLabel: FACET_LABEL[facet], target, attacker: u, killed: false, routed: false };
+      this.lastFire = res;   // 供 UI 播放開火動畫（我方與敵方共用同一條路徑）
 
       if (target.hp <= 0) {
         target.hp = 0; target.dead = true; res.killed = true;
@@ -303,6 +324,91 @@
       this._checkVictory();
     }
 
+    /* ── 艦載機 ───────────────────────── */
+    canLaunch(u) {
+      if (u.acted || u.routed || u.dead) return false;
+      if (u.cls !== 'carrier') return false;
+      if ((u.launched || 0) >= 2) return false;        // 每艘空母最多同時維持兩個中隊
+      return this._freeNeighbor(u) !== null;
+    }
+
+    _freeNeighbor(u) {
+      for (const h of H.neighbors(u)) {
+        if (this.inBounds(h) && !this.unitAt(h)) return h;
+      }
+      return null;
+    }
+
+    launchSquadron(carrier, type) {
+      if (!this.canLaunch(carrier)) return null;
+      const spot = this._freeNeighbor(carrier);
+      if (!spot) return null;
+      const clsId = type === 'interceptor' ? 'interceptorSq' : 'attackerSq';
+      const cls = SHIP_CLASSES[clsId];
+      const sq = {
+        id: 'u' + (++this._uid),
+        side: carrier.side, faction: carrier.faction,
+        cls: clsId, silhouette: 'squadron',
+        name: cls.name,
+        commander: null,
+        hp: cls.hp, maxHp: cls.hp, atk: cls.atk, rng: cls.rng, mv: cls.mv,
+        morale: cls.morale, maxMorale: cls.morale,
+        q: spot.q, r: spot.r,
+        facing: carrier.facing,
+        formation: 'line',
+        mvLeft: 0, acted: true, routed: false, dead: false,
+        isFlagship: false, squadron: cls.squadron, sorties: 4,
+        parent: carrier.id, objective: null
+      };
+      this.units.push(sq);
+      carrier.launched = (carrier.launched || 0) + 1;
+      carrier.acted = true; carrier.mvLeft = 0;
+      this.logMsg(`${carrier.name} 發艦——${cls.name}出擊。`, 'info');
+      return sq;
+    }
+
+    /* 艦載機對艦載機 → 轉入空戰畫面 */
+    canDogfight(u, t) {
+      if (u.acted || u.routed || u.dead || t.dead) return false;
+      if (!u.squadron || !t.squadron) return false;
+      if (t.side === u.side) return false;
+      return H.distance(u, t) <= 1;
+    }
+    dogfightTargets(u) {
+      return this.units.filter(t => !t.dead && this.canDogfight(u, t));
+    }
+    requestDogfight(u, t) {
+      if (!this.canDogfight(u, t)) return null;
+      u.acted = true; u.mvLeft = 0;
+      this.pendingDogfight = { attacker: u, defender: t, attackerSide: u.side };
+      return this.pendingDogfight;
+    }
+    resolveDogfight(won) {
+      const pd = this.pendingDogfight;
+      if (!pd) return;
+      this.pendingDogfight = null;
+      const { attacker, defender } = pd;
+      const winner = won ? attacker : defender;
+      const loser = won ? defender : attacker;
+      loser.hp = Math.max(0, Math.round(loser.maxHp * 0.12));
+      if (loser.hp <= 0 || Math.random() < 0.75) {
+        loser.dead = true;
+        this._releaseParent(loser);
+        this.logMsg(`${loser.name} 在空戰中被殲滅。`, 'kill');
+      } else {
+        loser.morale = Math.max(0, loser.morale - 40);
+        this.logMsg(`${loser.name} 殘存機返艦。`, 'rout');
+      }
+      winner.hp = Math.max(1, Math.round(winner.hp * 0.72));
+      this._checkVictory();
+    }
+
+    _releaseParent(sq) {
+      if (!sq.parent) return;
+      const c = this.units.find(x => x.id === sq.parent);
+      if (c) c.launched = Math.max(0, (c.launched || 1) - 1);
+    }
+
     /* ── 行動 ───────────────────────────── */
     moveUnit(u, to) {
       if (u.acted || u.routed || u.dead) return false;
@@ -345,6 +451,16 @@
         const st = this.stats(u);
         u.mvLeft = u.side === this.side ? st.mv : 0;
         if (u.side === this.side) {
+          // 艦載機滯空時間有限，耗盡即返艦
+          if (u.squadron) {
+            u.sorties -= 1;
+            if (u.sorties <= 0) {
+              u.dead = true;
+              this._releaseParent(u);
+              this.logMsg(`${u.name} 燃料耗盡，返艦。`, 'info');
+              return;
+            }
+          }
           // 補給內回復士氣
           if (!this.outOfSupply(u)) u.morale = Math.min(u.maxMorale, u.morale + 4);
           else {
@@ -377,7 +493,9 @@
     _checkVictory() {
       if (this.over) return;
       const v = this.scn.victory || { type: 'annihilate' };
-      const pl = this.living('player'), en = this.living('enemy');
+      // 勝敗以艦艇為準：艦載機會自行耗盡返艦，不應左右勝負判定
+      const pl = this.living('player').filter(u => !u.squadron);
+      const en = this.living('enemy').filter(u => !u.squadron);
 
       if (!pl.length) { this.over = 'lose'; return; }
 

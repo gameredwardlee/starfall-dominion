@@ -327,6 +327,44 @@
     ctx.restore();
   }
 
+  /* 艦載機中隊：以小編隊呈現，和艦艇明顯區隔 */
+  function renderSquadron(ctx, s, fc, kind, detail) {
+    ctx.save();
+    ctx.scale(s, s);
+    const craft = [[0.55, 0], [-0.10, 0.42], [-0.10, -0.42], [-0.70, 0.78], [-0.70, -0.78]];
+    const n = kind === 'attacker' ? 4 : 5;
+    craft.slice(0, n).forEach(([cxp, cyp]) => {
+      // 曳光
+      ctx.globalAlpha = 0.45;
+      ctx.strokeStyle = fc.color;
+      ctx.lineWidth = 0.07;
+      ctx.beginPath();
+      ctx.moveTo(cxp - 0.12, cyp); ctx.lineTo(cxp - 0.52, cyp);
+      ctx.stroke();
+      ctx.globalAlpha = 1;
+      // 機身：攔截機為尖銳三角，攻擊機較厚實
+      ctx.fillStyle = fc.accent;
+      ctx.strokeStyle = fc.hull;
+      ctx.lineWidth = 0.035;
+      ctx.beginPath();
+      if (kind === 'attacker') {
+        ctx.moveTo(cxp + 0.26, cyp);
+        ctx.lineTo(cxp - 0.10, cyp + 0.19);
+        ctx.lineTo(cxp - 0.20, cyp);
+        ctx.lineTo(cxp - 0.10, cyp - 0.19);
+      } else {
+        ctx.moveTo(cxp + 0.30, cyp);
+        ctx.lineTo(cxp - 0.14, cyp + 0.15);
+        ctx.lineTo(cxp - 0.06, cyp);
+        ctx.lineTo(cxp - 0.14, cyp - 0.15);
+      }
+      ctx.closePath();
+      ctx.fill();
+      if (detail) ctx.stroke();
+    });
+    ctx.restore();
+  }
+
   function drawShip(ctx, unit, px, py, size, fc, opts) {
     opts = opts || {};
     const detail = size > 13;          // 太小就省略細節，避免糊成一團
@@ -359,7 +397,9 @@
       ctx.restore();
     }
 
-    if (unit.cls === 'fortress') {
+    if (unit.squadron) {
+      renderSquadron(ctx, size, fc, unit.squadron, detail);
+    } else if (unit.cls === 'fortress') {
       renderFortress(ctx, size, fc, detail);
     } else {
       const byClass = SHIPS[unit.silhouette] || SHIPS.cruiser;

@@ -9,7 +9,7 @@ function loadSandbox() {
   const sb = { window: {}, console, performance: { now: () => Date.now() }, Math, Date, JSON };
   sb.window.window = sb.window;
   vm.createContext(sb);
-  for (const f of ['data.js', 'hex.js', 'fleet.js', 'ai.js', 'boarding.js', 'story.js'])
+  for (const f of ['data.js', 'hex.js', 'fleet.js', 'ai.js', 'boarding.js', 'squadron.js', 'story.js'])
     vm.runInContext(fs.readFileSync(path.join(dir, f), 'utf8'), sb, { filename: f });
   for (const k of Object.keys(sb.window)) if (k !== 'window') sb[k] = sb.window[k];
   return sb;

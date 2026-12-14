@@ -370,13 +370,15 @@
     }
 
     /* ── AI ───────────────────────────── */
-    aiStep() {
-      const side = this.foeSide();
+    /* 預設操作敵方；可指定陣營以供自動戰鬥模式代打我方 */
+    aiStep(side) {
+      side = side || this.foeSide();
+      const enemyOf = side === 'attacker' ? 'defender' : 'attacker';
       if (this.side !== side) return false;
       const actors = this.troops.filter(t => !t.dead && t.side === side && !t.acted);
       if (!actors.length) return false;
       const t = actors[0];
-      const foes = this.livingOf(this.mySide());
+      const foes = this.livingOf(enemyOf);
       if (!foes.length) { t.acted = true; return true; }
 
       // 可攻擊 → 打最脆的

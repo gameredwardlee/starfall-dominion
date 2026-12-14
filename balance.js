@@ -4,7 +4,7 @@ const dir = __dirname;
 const sandbox = { window: {}, console, performance: { now: () => Date.now() }, Math, Date, JSON };
 sandbox.window.window = sandbox.window;
 vm.createContext(sandbox);
-for (const f of ['data.js', 'hex.js', 'fleet.js', 'ai.js', 'boarding.js', 'story.js'])
+for (const f of ['data.js', 'hex.js', 'fleet.js', 'ai.js', 'boarding.js', 'squadron.js', 'story.js'])
   vm.runInContext(fs.readFileSync(path.join(dir, f), 'utf8'), sandbox, { filename: f });
 for (const k of Object.keys(sandbox.window)) if (k !== 'window') sandbox[k] = sandbox.window[k];
 

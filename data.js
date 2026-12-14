@@ -186,7 +186,41 @@ const SHIP_CLASSES = {
   marine:    { id:'marine',    name:'強襲揚陸艦', hp:85, atk:12, rng:1, mv:3, morale:95,
     desc:'滿載陸戰隊。接舷成功率大幅提高。', silhouette:'marine' },
   fortress:  { id:'fortress',  name:'要塞砲台', hp:260, atk:46, rng:4, mv:0, morale:140,
-    desc:'不會移動，但射程內沒有安全的位置。', silhouette:'fortress' }
+    desc:'不會移動，但射程內沒有安全的位置。', silhouette:'fortress' },
+  /* 艦載機中隊：由空母發艦，在艦隊戰場上活動的輕型單位 */
+  interceptorSq:{ id:'interceptorSq', name:'攔截機中隊', hp:34, atk:13, rng:1, mv:5, morale:70,
+    desc:'獵殺敵方艦載機。對艦攻擊微弱，但艦砲也難以命中它。', silhouette:'squadron', squadron:'interceptor' },
+  attackerSq:   { id:'attackerSq',    name:'攻擊機中隊', hp:38, atk:30, rng:1, mv:4, morale:70,
+    desc:'掛載對艦兵器，可對戰艦造成重創。遇上攔截機則幾無還手之力。', silhouette:'squadron', squadron:'attacker' }
+};
+
+/* ── 戰機（空戰畫面用） ─────────────────────
+ * spd 為每回合必須推進的格數範圍（動量：不能停留）；turn 為每回合可轉向的方位數。
+ */
+const FIGHTER_CLASSES = {
+  interceptor: { id:'interceptor', name:'攔截機', hp:22, atk:11, rng:3, spd:[2,4], turn:3,
+    desc:'輕快、轉向靈活。專門獵殺敵方艦載機，對艦攻擊力微弱。' },
+  attacker:    { id:'attacker',    name:'攻擊機', hp:30, atk:9,  rng:3, spd:[1,3], turn:2,
+    desc:'掛載對艦兵器，機身笨重。纏鬥中處於劣勢，必須靠護航。' },
+  heavy:       { id:'heavy',       name:'重戰機', hp:38, atk:13, rng:3, spd:[1,3], turn:2,
+    desc:'裝甲加厚的火力平台。轉不過攔截機，但扛得住。' },
+  ace:         { id:'ace',         name:'王牌機', hp:26, atk:15, rng:3, spd:[2,5], turn:4,
+    desc:'由老練飛行員駕駛。速度與轉向俱佳，咬尾後極難擺脫。' }
+};
+
+/* ── 武裝表現 ─────────────────────────────
+ * 各艦種開火的動畫型態不同。
+ *   charge 蓄能時間佔比　travel 彈體飛行時間佔比　bolts 發射數
+ *   spread 散佈角度　width 光束粗細（格半徑倍數）
+ */
+const WEAPONS = {
+  flagship:  { id:'salvo',   name:'主砲齊射', dur:1050, charge:0.30, travel:0.30, bolts:4, spread:0.30, width:0.17, impact:1.25 },
+  battleship:{ id:'main',    name:'主砲',     dur:950,  charge:0.28, travel:0.28, bolts:3, spread:0.24, width:0.16, impact:1.15 },
+  cruiser:   { id:'rapid',   name:'速射砲',   dur:760,  charge:0.10, travel:0.22, bolts:5, spread:0.20, width:0.085,impact:0.85 },
+  destroyer: { id:'torpedo', name:'光矛',     dur:900,  charge:0.14, travel:0.52, bolts:1, spread:0,    width:0.13, impact:1.10 },
+  marine:    { id:'burst',   name:'近接火力', dur:680,  charge:0.08, travel:0.20, bolts:3, spread:0.34, width:0.095,impact:0.80 },
+  carrier:   { id:'strike',  name:'艦載機',   dur:1500, charge:0.12, travel:0.58, bolts:4, spread:0.5,  width:0,    impact:0.95 },
+  fortress:  { id:'siege',   name:'要塞主砲', dur:1400, charge:0.46, travel:0.22, bolts:1, spread:0,    width:0.36, impact:1.70 }
 };
 
 /* 陣型 */
@@ -233,4 +267,4 @@ const TROOP_CLASSES = {
 };
 
 /* 以全域方式輸出，確保在 Android WebView 的 file:// 情境下也能載入 */
-window.GAMEDATA = { LORE, FACTIONS, CHARACTERS, FACES, SHIP_CLASSES, FORMATIONS, TERRAIN, TROOP_CLASSES };
+window.GAMEDATA = { LORE, FACTIONS, CHARACTERS, FACES, SHIP_CLASSES, WEAPONS, FIGHTER_CLASSES, FORMATIONS, TERRAIN, TROOP_CLASSES };

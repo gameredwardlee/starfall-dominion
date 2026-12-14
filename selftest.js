@@ -9,7 +9,7 @@ sandbox.window.window = sandbox.window;
 sandbox.globalThis = sandbox;
 vm.createContext(sandbox);
 
-for (const f of ['data.js', 'hex.js', 'fleet.js', 'ai.js', 'boarding.js', 'story.js']) {
+for (const f of ['data.js', 'hex.js', 'fleet.js', 'ai.js', 'boarding.js', 'squadron.js', 'story.js']) {
   const code = fs.readFileSync(path.join(dir, f), 'utf8');
   vm.runInContext(code, sandbox, { filename: f });
 }

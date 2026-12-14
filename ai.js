@@ -275,6 +275,30 @@
         out.push({ kind: 'board', unit: u, cell: null, target: t, score: s, info: {} });
       });
 
+      // D2. 發艦：空母在敵方進入中距離時放出艦載機
+      if (b.canLaunch && b.canLaunch(u)) {
+        let nearest = Infinity;
+        foes.forEach(t => { nearest = Math.min(nearest, H.distance(u, t)); });
+        const enemySq = foes.filter(t => t.squadron).length;
+        // 敵方已有艦載機 → 放攔截機；否則放攻擊機打艦
+        const type = enemySq > 0 ? 'interceptor' : 'attacker';
+        const worth = (nearest <= 7 ? 70 : 20) + enemySq * 45
+          + (type === 'attacker' ? 25 : 0) - (u.launched || 0) * 30;
+        out.push({ kind: 'launch', unit: u, cell: null, target: null, launchType: type,
+          score: worth, info: { type } });
+      }
+
+      // D3. 空戰：艦載機對艦載機
+      if (u.squadron && b.dogfightTargets) {
+        b.dogfightTargets(u).forEach(t => {
+          // 攔截機樂於纏鬥，攻擊機應避免
+          const base = u.squadron === 'interceptor' ? 120 : 30;
+          const s = base + (1 - t.hp / t.maxHp) * 60
+            + (t.squadron === 'attacker' ? 40 : 0);
+          out.push({ kind: 'dogfight', unit: u, cell: null, target: t, score: s, info: {} });
+        });
+      }
+
       // E. 待命（回復士氣）
       out.push({ kind: 'hold', unit: u, cell: null, target: null,
         score: (1 - u.morale / u.maxMorale) * 42 - 14, info: {} });
@@ -399,6 +423,16 @@
           b.requestBoarding(u, choice.target);
           this.lastReason = `${u.name}：對 ${choice.target.name} 發動接舷`;
           return 'board';
+        }
+        case 'launch': {
+          const sq = b.launchSquadron(u, choice.launchType);
+          this.lastReason = `${u.name}：發艦——${choice.info.type === 'interceptor' ? '攔截機' : '攻擊機'}中隊出擊`;
+          return sq ? true : (b.hold(u), true);
+        }
+        case 'dogfight': {
+          b.requestDogfight(u, choice.target);
+          this.lastReason = `${u.name}：與 ${choice.target.name} 交纏，轉入空戰`;
+          return 'dogfight';
         }
         default: {
           b.hold(u);

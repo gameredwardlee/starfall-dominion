@@ -13,6 +13,10 @@
     missionIdx: 0,
     battle: null,
     boarding: null,
+    dog: null,              // 空戰場景
+    dSel: null, dMoves: [], dMode: 'move',
+    auto: false,            // 自動戰鬥模式
+    aiThought: '', aiDoctrine: '',
     sel: null,
     mode: 'move',          // move / fire / board / formation
     reach: {},
@@ -358,6 +362,7 @@
 
   function draw() {
     if (!ctx || !cv) return;
+    if (G.dog) { drawDogfight(); return; }
     if (G.boarding) { drawBoarding(); return; }
     const b = G.battle;
     ctx.clearRect(0, 0, cv.width, cv.height);
@@ -455,11 +460,214 @@
     renderHUD();
   }
 
+  /* 依開火結果產生完整的射擊演出：砲擊動畫 + 命中時機同步的傷害數字與爆炸 */
+  function spawnFireFx(res) {
+    if (!res) return 0;
+    const WPN = (window.GAMEDATA.WEAPONS[res.attacker.cls]) || window.GAMEDATA.WEAPONS.cruiser;
+    const fc = FACTIONS[res.attacker.faction];
+    const now = performance.now();
+
+    G.fx.push({
+      kind: 'weapon', w: WPN,
+      from: { q: res.attacker.q, r: res.attacker.r },
+      to: { q: res.target.q, r: res.target.r },
+      color: fc.color, accent: fc.accent,
+      t0: now, dur: WPN.dur, seed: Math.random() * 1000
+    });
+
+    const impact = now + WPN.dur * (WPN.charge + WPN.travel);
+    G.fx.push({
+      kind: 'text', at: { q: res.target.q, r: res.target.r },
+      text: `${res.facetLabel} -${res.dmg}`,
+      color: res.facet === 'rear' ? '#ff6b6b' : res.facet === 'flank' ? '#ffb703' : '#e8e8e8',
+      t0: impact, dur: 950
+    });
+    if (res.killed) {
+      G.fx.push({ kind: 'boom', at: { q: res.target.q, r: res.target.r }, t0: impact + 90, dur: 760 });
+    }
+    return WPN.dur;
+  }
+
+  /* 由攻擊方指向目標的砲口位置 */
+  function muzzleOf(from, to, rad) {
+    const a = worldToScreen(H.toPixel(from, HEXSZ));
+    const b = worldToScreen(H.toPixel(to, HEXSZ));
+    const dx = b.x - a.x, dy = b.y - a.y;
+    const len = Math.hypot(dx, dy) || 1;
+    return { x: a.x + dx / len * rad * 0.52, y: a.y + dy / len * rad * 0.52, tx: b.x, ty: b.y, ux: dx / len, uy: dy / len };
+  }
+
+  /* 各艦種的開火動畫：蓄能 → 發射 → 飛行 → 命中 */
+  function drawWeaponFx(f, k) {
+    const W = f.w, rad = HEXSZ * G.cam.z;
+    const m = muzzleOf(f.from, f.to, rad);
+    const nx = -m.uy, ny = m.ux;             // 垂直於射線，用於散佈
+    const rnd = (i) => ((Math.sin(f.seed + i * 12.9898) * 43758.5453) % 1 + 1) % 1;
+
+    ctx.save();
+    ctx.lineCap = 'round';
+
+    /* 1. 蓄能：砲口聚光 */
+    if (k < W.charge) {
+      const c = k / W.charge;
+      const r = rad * (0.10 + c * 0.34) * (W.impact || 1);
+      const g = ctx.createRadialGradient(m.x, m.y, 0, m.x, m.y, r);
+      g.addColorStop(0, '#ffffff');
+      g.addColorStop(0.35, f.accent);
+      g.addColorStop(1, 'rgba(0,0,0,0)');
+      ctx.globalAlpha = 0.45 + c * 0.55;
+      ctx.fillStyle = g;
+      ctx.beginPath(); ctx.arc(m.x, m.y, r, 0, Math.PI * 2); ctx.fill();
+      // 蓄能環
+      ctx.globalAlpha = c * 0.7;
+      ctx.strokeStyle = f.accent;
+      ctx.lineWidth = Math.max(1, rad * 0.04);
+      ctx.beginPath(); ctx.arc(m.x, m.y, r * (1.6 - c), 0, Math.PI * 2); ctx.stroke();
+      ctx.restore();
+      return;
+    }
+
+    /* 2. 砲口閃光（開火瞬間） */
+    const sinceFire = k - W.charge;
+    if (sinceFire < 0.12) {
+      const ff = 1 - sinceFire / 0.12;
+      const r = rad * 0.46 * ff * (W.impact || 1);
+      const g = ctx.createRadialGradient(m.x, m.y, 0, m.x, m.y, r);
+      g.addColorStop(0, '#ffffff');
+      g.addColorStop(0.4, f.accent);
+      g.addColorStop(1, 'rgba(0,0,0,0)');
+      ctx.globalAlpha = ff;
+      ctx.fillStyle = g;
+      ctx.beginPath(); ctx.arc(m.x, m.y, r, 0, Math.PI * 2); ctx.fill();
+      ctx.globalAlpha = 1;
+    }
+
+    const fireSpan = Math.max(0.001, 1 - W.charge - W.travel);
+
+    if (W.id === 'strike') {
+      /* 艦載機：小型機編隊飛向目標掃射後散開 */
+      for (let i = 0; i < W.bolts; i++) {
+        const launch = W.charge + (i / W.bolts) * fireSpan * 0.5;
+        const p = (k - launch) / W.travel;
+        if (p < 0 || p > 1.6) continue;
+        const t = Math.min(1, p);
+        const off = (rnd(i) - 0.5) * rad * W.spread * 3;
+        const arc = Math.sin(t * Math.PI) * rad * 0.9 * (i % 2 ? 1 : -1);
+        const x = m.x + (m.tx - m.x) * t + nx * (off + arc);
+        const y = m.y + (m.ty - m.y) * t + ny * (off + arc);
+        ctx.globalAlpha = p > 1 ? Math.max(0, 1.6 - p) : 1;
+        // 機身
+        ctx.save();
+        ctx.translate(x, y);
+        ctx.rotate(Math.atan2(m.ty - m.y, m.tx - m.x));
+        ctx.fillStyle = f.accent;
+        ctx.beginPath();
+        ctx.moveTo(rad * 0.13, 0);
+        ctx.lineTo(-rad * 0.07, rad * 0.06);
+        ctx.lineTo(-rad * 0.07, -rad * 0.06);
+        ctx.closePath(); ctx.fill();
+        // 曳光
+        ctx.globalAlpha *= 0.5;
+        ctx.strokeStyle = f.color;
+        ctx.lineWidth = Math.max(1, rad * 0.035);
+        ctx.beginPath(); ctx.moveTo(-rad * 0.08, 0); ctx.lineTo(-rad * 0.42, 0); ctx.stroke();
+        ctx.restore();
+      }
+      ctx.globalAlpha = 1;
+      ctx.restore();
+      return;
+    }
+
+    if (W.id === 'torpedo') {
+      /* 光矛：單發高速彈體拖曳長尾 */
+      const p = (k - W.charge) / W.travel;
+      if (p >= 0 && p <= 1) {
+        const x = m.x + (m.tx - m.x) * p, y = m.y + (m.ty - m.y) * p;
+        const tailLen = rad * 1.5;
+        const g = ctx.createLinearGradient(x - m.ux * tailLen, y - m.uy * tailLen, x, y);
+        g.addColorStop(0, 'rgba(0,0,0,0)');
+        g.addColorStop(1, f.accent);
+        ctx.strokeStyle = g;
+        ctx.lineWidth = rad * W.width;
+        ctx.beginPath();
+        ctx.moveTo(x - m.ux * tailLen, y - m.uy * tailLen);
+        ctx.lineTo(x, y); ctx.stroke();
+        ctx.fillStyle = '#ffffff';
+        ctx.shadowColor = f.accent; ctx.shadowBlur = rad * 0.6;
+        ctx.beginPath(); ctx.arc(x, y, rad * 0.09, 0, Math.PI * 2); ctx.fill();
+        ctx.shadowBlur = 0;
+      }
+    } else {
+      /* 主砲／速射砲／要塞砲：依序發射的光束，各自有散佈角 */
+      for (let i = 0; i < W.bolts; i++) {
+        const launch = W.charge + (i / Math.max(1, W.bolts)) * fireSpan;
+        const p = (k - launch) / W.travel;
+        if (p < 0) continue;
+        const off = (rnd(i) - 0.5) * rad * W.spread;
+        const sx = m.x + nx * off * 0.35, sy = m.y + ny * off * 0.35;
+        const ex = m.tx + nx * off, ey = m.ty + ny * off;
+        const head = Math.min(1, p);
+        const tail = Math.max(0, p - 0.42);
+        const hx = sx + (ex - sx) * head, hy = sy + (ey - sy) * head;
+        const lx = sx + (ex - sx) * tail, ly = sy + (ey - sy) * tail;
+        const fade = p > 1 ? Math.max(0, 1 - (p - 1) * 1.6) : 1;
+        if (fade <= 0) continue;
+
+        ctx.globalAlpha = fade * 0.32;
+        ctx.strokeStyle = f.color;
+        ctx.lineWidth = rad * W.width * 2.4;
+        ctx.beginPath(); ctx.moveTo(lx, ly); ctx.lineTo(hx, hy); ctx.stroke();
+
+        ctx.globalAlpha = fade;
+        ctx.strokeStyle = f.accent;
+        ctx.lineWidth = rad * W.width;
+        ctx.shadowColor = f.accent; ctx.shadowBlur = rad * 0.45;
+        ctx.beginPath(); ctx.moveTo(lx, ly); ctx.lineTo(hx, hy); ctx.stroke();
+        ctx.shadowBlur = 0;
+
+        ctx.globalAlpha = fade * 0.95;
+        ctx.strokeStyle = '#ffffff';
+        ctx.lineWidth = Math.max(1, rad * W.width * 0.34);
+        ctx.beginPath(); ctx.moveTo(lx, ly); ctx.lineTo(hx, hy); ctx.stroke();
+
+        /* 命中閃光與護盾漣漪 */
+        if (p >= 1) {
+          const ik = Math.min(1, (p - 1) * 2.2);
+          const r = rad * 0.5 * (W.impact || 1) * (0.4 + ik);
+          const g = ctx.createRadialGradient(ex, ey, 0, ex, ey, r);
+          g.addColorStop(0, 'rgba(255,255,255,' + (1 - ik) + ')');
+          g.addColorStop(0.4, f.accent);
+          g.addColorStop(1, 'rgba(0,0,0,0)');
+          ctx.globalAlpha = 1 - ik;
+          ctx.fillStyle = g;
+          ctx.beginPath(); ctx.arc(ex, ey, r, 0, Math.PI * 2); ctx.fill();
+          ctx.globalAlpha = (1 - ik) * 0.6;
+          ctx.strokeStyle = '#cfe6ff';
+          ctx.lineWidth = Math.max(1, rad * 0.05);
+          ctx.beginPath(); ctx.arc(m.tx, m.ty, rad * (0.35 + ik * 0.5), 0, Math.PI * 2); ctx.stroke();
+        }
+      }
+    }
+    ctx.globalAlpha = 1;
+    ctx.restore();
+  }
+
   function drawFx() {
     const now = performance.now();
     G.fx = G.fx.filter(f => now - f.t0 < f.dur);
     G.fx.forEach(f => {
+      if (now < f.t0) return;                 // 尚未到觸發時刻（命中數字等待彈體飛抵）
       const k = (now - f.t0) / f.dur;
+      if (f.kind === 'weapon') { drawWeaponFx(f, k); return; }
+      if (f.kind === 'dtext') {
+        ctx.globalAlpha = 1 - k;
+        ctx.fillStyle = f.color;
+        ctx.font = `bold ${15 + 5 * (1 - k)}px system-ui`;
+        ctx.textAlign = 'center';
+        ctx.fillText(f.text, f.px, f.py - 24 - k * 24);
+        ctx.globalAlpha = 1;
+        return;
+      }
       if (f.kind === 'beam') {
         const a = worldToScreen(H.toPixel(f.from, HEXSZ));
         const b2 = worldToScreen(H.toPixel(f.to, HEXSZ));
@@ -558,9 +766,13 @@
     const u = G.sel;
     if (!u) {
       const mine = b.living('player').length, foe = b.living('enemy').length;
-      bot.innerHTML = `<div class="hud-empty">我方 ${mine} 支 · 敵方 ${foe} 支<br><span>點選我方艦隊以下達命令</span></div>
-        <div class="hud-actions"><button class="btn primary" id="btnEnd">結束回合</button>
-        <button class="btn ghost" id="btnLog">戰報</button></div>`;
+      bot.innerHTML = `<div class="hud-empty">我方 ${mine} 支 · 敵方 ${foe} 支<br>
+        <span>${G.auto ? '自動戰鬥進行中——點「自動」可隨時接手' : '點選我方艦隊以下達命令'}</span></div>
+        <div class="hud-actions">
+          <button class="btn primary" id="btnEnd">結束回合</button>
+          <button class="btn ${G.auto ? 'primary' : 'ghost'}" id="btnAuto">自動 ${G.auto ? '開' : '關'}</button>
+          <button class="btn ghost" id="btnLog">戰報</button>
+        </div>`;
     } else {
       const st = b.stats(u);
       const cm = u.commander ? CHARACTERS[u.commander] : null;
@@ -582,20 +794,26 @@
             <button class="btn ${G.mode === 'move' ? 'primary' : 'ghost'}" id="aMove">移動</button>
             <button class="btn ${G.mode === 'fire' ? 'primary' : 'ghost'}" id="aFire">砲擊</button>
             ${b.boardTargets(u).length ? `<button class="btn ${G.mode === 'board' ? 'primary' : 'ghost'}" id="aBoard">接舷</button>` : ''}
-            <button class="btn ghost" id="aForm">變陣</button>
+            ${b.canLaunch(u) ? `<button class="btn ghost" id="aLaunch">發艦</button>` : ''}
+            ${b.dogfightTargets(u).length ? `<button class="btn ${G.mode === 'dogfight' ? 'primary' : 'ghost'}" id="aDog">空戰</button>` : ''}
+            ${u.squadron ? '' : `<button class="btn ghost" id="aForm">變陣</button>`}
             <button class="btn ghost" id="aHold">待命</button>` : ''}
           <button class="btn primary" id="btnEnd">結束回合</button>
+          <button class="btn ${G.auto ? 'primary' : 'ghost'}" id="btnAuto">自動 ${G.auto ? '開' : '關'}</button>
         </div>`;
       if (canAct) {
         $('aMove').onclick = () => { G.mode = 'move'; G.reach = b.reachableFor(u); draw(); };
         $('aFire').onclick = () => { G.mode = 'fire'; draw(); };
         const ab = $('aBoard'); if (ab) ab.onclick = () => { G.mode = 'board'; draw(); };
-        $('aForm').onclick = () => openFormationPicker(u);
+        const ad = $('aDog'); if (ad) ad.onclick = () => { G.mode = 'dogfight'; draw(); };
+        const al = $('aLaunch'); if (al) al.onclick = () => openLaunchPicker(u);
+        const af = $('aForm'); if (af) af.onclick = () => openFormationPicker(u);
         $('aHold').onclick = () => { b.hold(u); G.sel = null; afterPlayerAction(); };
       }
     }
     const be = $('btnEnd'); if (be) be.onclick = endPlayerTurn;
     const bl = $('btnLog'); if (bl) bl.onclick = showLog;
+    const ba = $('btnAuto'); if (ba) ba.onclick = toggleAuto;
   }
 
   function openFormationPicker(u) {
@@ -613,6 +831,22 @@
     });
   }
 
+  function openLaunchPicker(u) {
+    const b = G.battle;
+    const F = window.GAMEDATA.SHIP_CLASSES;
+    const html = [['interceptor', 'interceptorSq'], ['attacker', 'attackerSq']].map(([t, id]) =>
+      `<button class="fmbtn" data-t="${t}"><b>${F[id].name}</b><span>${F[id].desc}</span></button>`).join('');
+    openModal('發艦', html +
+      '<p class="modal-note">艦載機滯空四個回合後返艦。攔截機專打敵方艦載機，攻擊機專打艦艇。</p>', el => {
+      el.querySelectorAll('.fmbtn').forEach(btn => {
+        btn.onclick = () => {
+          b.launchSquadron(u, btn.dataset.t);
+          closeModal(); G.sel = null; afterPlayerAction();
+        };
+      });
+    });
+  }
+
   function showLog() {
     const b = G.battle;
     const html = b.log.slice().reverse().map(l =>
@@ -622,6 +856,7 @@
 
   /* 觸控／點擊 */
   function onCanvasTap(sx, sy) {
+    if (G.dog) return onDogfightTap(sx, sy);
     if (G.boarding) return onBoardingTap(sx, sy);
     const b = G.battle;
     if (!b || b.over || b.side !== 'player') return;
@@ -631,14 +866,7 @@
 
     if (G.sel && G.mode === 'fire' && u && b.canFire(G.sel, u)) {
       const res = b.fire(G.sel, u);
-      if (res) {
-        G.fx.push({ kind: 'beam', from: { q: G.sel.q, r: G.sel.r }, to: { q: u.q, r: u.r },
-          color: FACTIONS[G.sel.faction].accent, t0: performance.now(), dur: 320 });
-        G.fx.push({ kind: 'text', at: { q: u.q, r: u.r }, text: `${res.facetLabel} -${res.dmg}`,
-          color: res.facet === 'rear' ? '#ff6b6b' : res.facet === 'flank' ? '#ffb703' : '#e8e8e8',
-          t0: performance.now(), dur: 900 });
-        if (res.killed) G.fx.push({ kind: 'boom', at: { q: u.q, r: u.r }, t0: performance.now(), dur: 650 });
-      }
+      spawnFireFx(res);
       G.sel = null; afterPlayerAction(); return;
     }
 
@@ -651,6 +879,14 @@
             ? ['marine', 'marine', 'marine', 'sapper', 'officer']
             : ['marine', 'rifle', 'rifle', 'sapper', 'officer'] });
       }
+      return;
+    }
+
+    if (G.sel && G.mode === 'dogfight' && u && b.canDogfight(G.sel, u)) {
+      const atk = G.sel;
+      const pd = b.requestDogfight(atk, u);
+      G.sel = null;
+      if (pd) startDogfight({ attackerSq: atk.squadron, defenderSq: u.squadron, weAttack: true });
       return;
     }
 
@@ -687,45 +923,72 @@
     b.endTurn();
     draw();
     if (b.over) return finishBattle();
-    runAI();
+    runSide('enemy');
   }
 
-  function runAI() {
+  /* 回合驅動：可操作任一陣營。自動戰鬥模式下也用它代打我方。 */
+  function runSide(side) {
     const b = G.battle;
     const step = () => {
       if (!b || b.over) return finishBattle();
-      if (b.side !== 'enemy') { draw(); return; }
-      const before = b.units.map(u => ({ id: u.id, hp: u.hp }));
-      const r = b.aiStep();
+      if (b.side !== side) { draw(); return; }
+      if (side === 'player' && !G.auto) { draw(); return; }   // 中途關閉自動，交還控制權
+
+      b.lastFire = null;
+      const r = b.aiStep(side);
       G.aiThought = b.lastAIReason || '';
       G.aiDoctrine = b.lastAIDoctrine || '';
 
-      if (r === 'board') {
-        // 敵方發動接舷 → 我方防守
-        const pb = b.pendingBoard;
+      if (r === 'dogfight') {
+        const pd = b.pendingDogfight;
         draw();
-        setTimeout(() => startBoarding({ mode: 'defend', defenderName: pb.defender.name,
-          bonus: pb.bonus, holdTurns: 6,
-          attackers: ['marine', 'marine', 'rifle', 'sapper', 'officer'],
-          defenders: ['guard', 'guard', 'rifle', 'marine', 'officer'] }), 300);
+        setTimeout(() => startDogfight({
+          attackerSq: pd.attackerSide === 'player' ? pd.attacker.squadron : pd.defender.squadron,
+          defenderSq: pd.attackerSide === 'player' ? pd.defender.squadron : pd.attacker.squadron,
+          weAttack: pd.attackerSide === 'player'
+        }), 300);
         return;
       }
 
-      // 視覺化敵方攻擊
-      before.forEach(st => {
-        const u = b.units.find(x => x.id === st.id);
-        if (u && u.hp < st.hp) {
-          G.fx.push({ kind: 'text', at: { q: u.q, r: u.r }, text: `-${st.hp - u.hp}`,
-            color: '#ff8a7a', t0: performance.now(), dur: 800 });
-          if (u.dead) G.fx.push({ kind: 'boom', at: { q: u.q, r: u.r }, t0: performance.now(), dur: 650 });
-        }
-      });
+      if (r === 'board') {
+        const pb = b.pendingBoard;
+        draw();
+        const weAttack = pb.attackerSide === 'player';
+        setTimeout(() => startBoarding({
+          mode: weAttack ? 'assault' : 'defend',
+          defenderName: pb.defender.name, bonus: pb.bonus, holdTurns: 6,
+          attackers: ['marine', 'marine', 'rifle', 'sapper', 'officer'],
+          defenders: ['guard', 'guard', 'rifle', 'marine', 'officer']
+        }), 300);
+        return;
+      }
+
+      const wait = spawnFireFx(b.lastFire) || 0;
       draw();
 
-      if (r) setTimeout(step, 420);
-      else { b.endTurn(); draw(); if (b.over) finishBattle(); }
+      if (r) setTimeout(step, Math.max(380, wait * 0.72));
+      else { b.endTurn(); draw(); if (b.over) return finishBattle(); advance(); }
     };
-    setTimeout(step, 350);
+    setTimeout(step, 340);
+  }
+
+  /* 一方行動結束後，決定接下來由誰行動 */
+  function advance() {
+    const b = G.battle;
+    if (!b || b.over) return;
+    if (b.side === 'enemy') runSide('enemy');
+    else if (G.auto) runSide('player');
+    else draw();
+  }
+
+  function toggleAuto() {
+    G.auto = !G.auto;
+    const b = G.battle;
+    draw();
+    if (G.auto && b && !b.over && b.side === 'player') { G.sel = null; runSide('player'); }
+    if (G.auto && G.boarding && G.boarding.side === G.boarding.mySide()) {
+      G.bSel = null; runBoardingSide(G.boarding.mySide());
+    }
   }
 
   /* ══════════════════════════════════════
@@ -957,20 +1220,27 @@
     G.bSel = null; G.bReach = {};
     b.endTurn(); draw();
     if (b.over) return finishBoarding();
-    runBoardingAI();
+    runBoardingSide(G.boarding.foeSide());
   }
 
-  function runBoardingAI() {
+  /* 白刃戰的回合驅動：可操作任一方，自動戰鬥模式下也代打我方 */
+  function runBoardingSide(side) {
     const b = G.boarding;
     const step = () => {
       if (!b || b.over) return finishBoarding();
-      if (b.side === b.mySide()) { draw(); return; }
-      const r = b.aiStep();
+      if (b.side !== side) { draw(); return; }
+      if (side === b.mySide() && !G.auto) { draw(); return; }
+      const r = b.aiStep(side);
       draw();
-      if (r) setTimeout(step, 340);
-      else { b.endTurn(); draw(); if (b.over) finishBoarding(); }
+      if (r) setTimeout(step, 320);
+      else {
+        b.endTurn(); draw();
+        if (b.over) return finishBoarding();
+        if (b.side === b.foeSide()) runBoardingSide(b.foeSide());
+        else if (G.auto) runBoardingSide(b.mySide());
+      }
     };
-    setTimeout(step, 320);
+    setTimeout(step, 300);
   }
 
   function finishBoarding() {
@@ -992,7 +1262,281 @@
           G.battle.resolveBoarding(b.mode === 'assault' ? won : !won);
           draw();
           if (G.battle.over) finishBattle();
-          else if (G.battle.side === 'enemy') runAI();
+          else if (G.battle.side === 'enemy') runSide('enemy');
+        }
+      });
+  }
+
+  /* ══════════════════════════════════════
+   *  空戰（戰鬥機 vs 戰鬥機）
+   * ══════════════════════════════════════ */
+  function startDogfight(opts) {
+    const compose = (sq) => sq === 'interceptor'
+      ? ['interceptor', 'interceptor', 'ace']
+      : ['attacker', 'attacker', 'heavy'];
+    G.dog = new window.Dogfight({
+      player: compose(opts.attackerSq || 'interceptor'),
+      enemy: compose(opts.defenderSq || 'attacker'),
+      maxTurns: 8
+    });
+    G.dSel = null; G.dMoves = []; G.dMode = 'move';
+    openModal('空戰 — 編隊接敵',
+      `<p>雙方艦載機已交纏。戰機<b>無法停留</b>，每回合必須向前推進，且轉向角度有限。</p>
+       <ul class="mlist">
+         <li>咬住對方尾後開火：傷害 ×2.2</li>
+         <li>側擊 ×1.45、正面對衝 ×1.0</li>
+         <li>射界僅限機首 ±1 方位、射程 2 格</li>
+         <li>撐過 ${G.dog.maxTurns} 回合則以殘存機數判定</li>
+       </ul>`, null, () => { draw(); if (G.auto) runDogfightSide('player'); });
+  }
+
+  const DCELL = 30;
+  function dOrigin() {
+    const d = G.dog;
+    const w = d.w * DCELL, hh = d.h * DCELL;
+    const ins = viewInsets();
+    const availH = Math.max(120, cv.height - ins.top - ins.bottom);
+    const s = Math.min(cv.width / (w + 30), availH / (hh + 30));
+    return { s, ox: (cv.width - w * s) / 2, oy: ins.top + (availH - hh * s) / 2 };
+  }
+
+  function drawFighter(c, f, px, py, sz, mine, sel) {
+    const col = mine ? '#6fd99a' : '#e8736b';
+    c.save();
+    c.translate(px, py);
+    // 曳光（朝機尾）
+    const D8 = window.D8;
+    const [dx, dy] = D8[f.facing];
+    const len = Math.hypot(dx, dy) || 1;
+    c.globalAlpha = 0.4;
+    c.strokeStyle = col; c.lineWidth = sz * 0.16;
+    c.beginPath();
+    c.moveTo(-dx / len * sz * 0.35, -dy / len * sz * 0.35);
+    c.lineTo(-dx / len * sz * 1.25, -dy / len * sz * 1.25);
+    c.stroke();
+    c.globalAlpha = 1;
+
+    c.rotate(Math.atan2(dy, dx));
+    c.fillStyle = col;
+    c.strokeStyle = sel ? '#ffffff' : 'rgba(0,0,0,0.6)';
+    c.lineWidth = sel ? sz * 0.12 : sz * 0.07;
+    c.beginPath();
+    c.moveTo(sz * 0.62, 0);
+    c.lineTo(-sz * 0.34, sz * 0.40);
+    c.lineTo(-sz * 0.12, 0);
+    c.lineTo(-sz * 0.34, -sz * 0.40);
+    c.closePath();
+    c.fill(); c.stroke();
+    c.restore();
+
+    // 血條
+    const bw = sz * 1.5, bh = Math.max(2, sz * 0.17);
+    c.fillStyle = 'rgba(0,0,0,0.65)';
+    c.fillRect(px - bw / 2, py + sz * 0.8, bw, bh);
+    c.fillStyle = col;
+    c.fillRect(px - bw / 2, py + sz * 0.8, bw * (f.hp / f.maxHp), bh);
+  }
+
+  function drawDogfight() {
+    const d = G.dog;
+    const { s, ox, oy } = dOrigin();
+    ctx.clearRect(0, 0, cv.width, cv.height);
+    if (G.starfield) ctx.drawImage(G.starfield, 0, 0);
+
+    // 空域格線
+    ctx.strokeStyle = 'rgba(130,170,210,0.12)';
+    ctx.lineWidth = 1;
+    for (let i = 0; i <= d.w; i++) {
+      ctx.beginPath();
+      ctx.moveTo(ox + i * DCELL * s, oy); ctx.lineTo(ox + i * DCELL * s, oy + d.h * DCELL * s);
+      ctx.stroke();
+    }
+    for (let j = 0; j <= d.h; j++) {
+      ctx.beginPath();
+      ctx.moveTo(ox, oy + j * DCELL * s); ctx.lineTo(ox + d.w * DCELL * s, oy + j * DCELL * s);
+      ctx.stroke();
+    }
+
+    // 可機動點
+    if (G.dSel && G.dMode === 'move') {
+      G.dMoves.forEach(m => {
+        const px = ox + (m.x + 0.5) * DCELL * s, py = oy + (m.y + 0.5) * DCELL * s;
+        ctx.fillStyle = 'rgba(100,180,255,0.22)';
+        ctx.fillRect(ox + m.x * DCELL * s, oy + m.y * DCELL * s, DCELL * s, DCELL * s);
+        // 航向指示
+        const [dx, dy] = window.D8[m.facing];
+        const l = Math.hypot(dx, dy) || 1;
+        ctx.strokeStyle = 'rgba(150,215,255,0.75)';
+        ctx.lineWidth = Math.max(1, s * 2);
+        ctx.beginPath();
+        ctx.moveTo(px, py);
+        ctx.lineTo(px + dx / l * DCELL * s * 0.36, py + dy / l * DCELL * s * 0.36);
+        ctx.stroke();
+      });
+    }
+
+    // 射界預覽
+    if (G.dSel && G.dMode === 'fire') {
+      d.targetsFor(G.dSel).forEach(t => {
+        ctx.strokeStyle = '#ff6b6b'; ctx.lineWidth = 2.5;
+        ctx.strokeRect(ox + t.x * DCELL * s + 2, oy + t.y * DCELL * s + 2,
+          DCELL * s - 4, DCELL * s - 4);
+      });
+    }
+
+    d.fighters.forEach(f => {
+      if (f.dead) return;
+      const px = ox + (f.x + 0.5) * DCELL * s, py = oy + (f.y + 0.5) * DCELL * s;
+      if (f.acted && f.side === d.side) ctx.globalAlpha = 0.5;
+      drawFighter(ctx, f, px, py, DCELL * s * 0.42, f.side === 'player', f === G.dSel);
+      ctx.globalAlpha = 1;
+    });
+
+    drawFx();
+    renderDogfightHUD();
+  }
+
+  function renderDogfightHUD() {
+    const d = G.dog;
+    $('hudTop').innerHTML = `<div class="hud-l"><b>空戰 · 艦載機交戰</b>
+      <span>第 ${d.turn} / ${d.maxTurns} 回合 · ${d.side === 'player' ? '我方行動' : '敵方行動'}</span></div>
+      <div class="hud-r"><span class="hud-obj">擊落敵機或保住編隊</span></div>`;
+
+    const f = G.dSel;
+    const bot = $('hudBot');
+    if (!f) {
+      bot.innerHTML = `<div class="hud-empty">我方 ${d.livingOf('player').length} 機 · 敵方 ${d.livingOf('enemy').length} 機
+        <br><span>戰機無法停留，每回合必須推進。點選我機以下達機動指令。</span></div>
+        <div class="hud-actions">
+          <button class="btn primary" id="dEnd">結束回合</button>
+          <button class="btn ${G.auto ? 'primary' : 'ghost'}" id="btnAuto">自動 ${G.auto ? '開' : '關'}</button>
+        </div>`;
+    } else {
+      const canAct = f.side === 'player' && d.side === 'player' && !f.acted;
+      const tg = d.targetsFor(f);
+      bot.innerHTML = `
+        <div class="hud-unit">
+          <div class="hu-name">${f.name} <span class="hu-cls">${window.GAMEDATA.FIGHTER_CLASSES[f.cls].name}</span></div>
+          <div class="hu-stats">耐久 ${f.hp}/${f.maxHp} · 火力 ${f.atk} · 射程 ${f.rng}<br>
+            航向 ${window.D8_NAME[f.facing]} · 每回合推進 ${f.spdMin}–${f.spdMax} 格 · 可轉向 ${f.turnLimit} 方位
+            ${tg.length ? `<br><span class="warn">射界內有 ${tg.length} 架敵機</span>` : ''}</div>
+        </div>
+        <div class="hud-actions">
+          ${canAct ? `
+            <button class="btn ${G.dMode === 'move' ? 'primary' : 'ghost'}" id="dMove">機動</button>
+            <button class="btn ${G.dMode === 'fire' ? 'primary' : 'ghost'}" id="dFire">開火</button>
+            <button class="btn ghost" id="dSkip">放棄攻擊</button>` : ''}
+          <button class="btn primary" id="dEnd">結束回合</button>
+        </div>`;
+      if (canAct) {
+        $('dMove').onclick = () => { G.dMode = 'move'; G.dMoves = d.moves(f); draw(); };
+        $('dFire').onclick = () => { G.dMode = 'fire'; draw(); };
+        $('dSkip').onclick = () => { d.finish(f); G.dSel = null; afterDogfightAction(); };
+      }
+    }
+    const de = $('dEnd'); if (de) de.onclick = endDogfightTurn;
+    const ba = $('btnAuto'); if (ba) ba.onclick = toggleAuto;
+  }
+
+  function onDogfightTap(sx, sy) {
+    const d = G.dog;
+    if (!d || d.over || d.side !== 'player') return;
+    const { s, ox, oy } = dOrigin();
+    const x = Math.floor((sx - ox) / (DCELL * s));
+    const y = Math.floor((sy - oy) / (DCELL * s));
+    if (!d.inBounds(x, y)) { G.dSel = null; draw(); return; }
+    const f = d.at(x, y);
+
+    if (G.dSel && G.dMode === 'fire' && f && d.canShoot(G.dSel, f)) {
+      const res = d.shoot(G.dSel, f);
+      if (res) {
+        const { ox: o2, oy: o3, s: s2 } = dOrigin();
+        G.fx.push({ kind: 'dtext', px: o2 + (f.x + 0.5) * DCELL * s2, py: o3 + (f.y + 0.5) * DCELL * s2,
+          text: `${res.aspectLabel} -${res.dmg}`,
+          color: res.aspect === 'rear' ? '#ff6b6b' : '#ffd166',
+          t0: performance.now(), dur: 900 });
+      }
+      G.dSel = null; afterDogfightAction(); return;
+    }
+
+    if (G.dSel && G.dMode === 'move') {
+      // 同一格可能對應不同航向，取轉向成本最低者
+      const cand = G.dMoves.filter(m => m.x === x && m.y === y);
+      if (cand.length) {
+        cand.sort((a, b2) => a.turnCost - b2.turnCost);
+        d.move(G.dSel, cand[0]);
+        const tg = d.targetsFor(G.dSel);
+        if (tg.length) { G.dMode = 'fire'; G.dMoves = []; }
+        else { d.finish(G.dSel); G.dSel = null; afterDogfightAction(); return; }
+        draw(); return;
+      }
+    }
+
+    if (f && f.side === 'player') {
+      G.dSel = f; G.dMode = 'move'; G.dMoves = d.moves(f); draw(); return;
+    }
+    if (f) { G.dSel = f; G.dMode = 'none'; draw(); return; }
+    G.dSel = null; draw();
+  }
+
+  function afterDogfightAction() {
+    const d = G.dog;
+    draw();
+    if (d.over) return finishDogfight();
+    const rest = d.fighters.filter(f => !f.dead && f.side === 'player' && !f.acted);
+    if (!rest.length) setTimeout(endDogfightTurn, 420);
+  }
+
+  function endDogfightTurn() {
+    const d = G.dog;
+    if (!d || d.over || d.side !== 'player') return;
+    G.dSel = null; G.dMoves = [];
+    d.endTurn(); draw();
+    if (d.over) return finishDogfight();
+    runDogfightSide('enemy');
+  }
+
+  function runDogfightSide(side) {
+    const d = G.dog;
+    const step = () => {
+      if (!d || d.over) return finishDogfight();
+      if (d.side !== side) { draw(); return; }
+      if (side === 'player' && !G.auto) { draw(); return; }
+      const r = d.aiStep(side);
+      if (d.lastShot) {
+        const { ox, oy, s } = dOrigin();
+        const t = d.lastShot.target;
+        G.fx.push({ kind: 'dtext', px: ox + (t.x + 0.5) * DCELL * s, py: oy + (t.y + 0.5) * DCELL * s,
+          text: `${d.lastShot.aspectLabel} -${d.lastShot.dmg}`,
+          color: d.lastShot.aspect === 'rear' ? '#ff6b6b' : '#ffd166',
+          t0: performance.now(), dur: 900 });
+        d.lastShot = null;
+      }
+      draw();
+      if (r) setTimeout(step, 340);
+      else {
+        d.endTurn(); draw();
+        if (d.over) return finishDogfight();
+        if (d.side === 'enemy') runDogfightSide('enemy');
+        else if (G.auto) runDogfightSide('player');
+      }
+    };
+    setTimeout(step, 320);
+  }
+
+  function finishDogfight() {
+    const d = G.dog;
+    const won = d.over === 'win';
+    G.dog = null;
+    openModal(won ? '空戰 — 制空成功' : '空戰 — 編隊被擊潰',
+      `<p>${won ? '敵方艦載機已被驅離，我方編隊保住了空域。'
+        : '我方編隊損失慘重，被逐出空域。'}</p>`,
+      null, () => {
+        if (G.battle) {
+          G.battle.resolveDogfight(won);
+          draw();
+          if (G.battle.over) finishBattle();
+          else advance();
         }
       });
   }
