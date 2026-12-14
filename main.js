@@ -71,7 +71,9 @@
     cv.height = Math.round(r.height * dpr);
     cv.style.width = r.width + 'px';
     cv.style.height = r.height + 'px';
-    G.starfield = Art.makeStarfield(cv.width, cv.height, G.routeId || 'sf');
+    G.starfield = Art.makeStarfield(cv.width, cv.height,
+      (G.routeId || 'sf') + ':' + (G.battle ? G.battle.scn.id : ''));
+    G._slKey = null;                      // 畫布尺寸改變，地形快取失效
     draw();
   }
 
@@ -272,6 +274,7 @@
     G.battle = new window.Battle(m);
     G.sel = null; G.mode = 'move'; G.reach = {}; G.fx = [];
     G.cam = { x: 0, y: 0, z: 1 };
+    G._slKey = null; G._sl = null;        // 換關卡，地形與星空都要重建
     show('battle');
     requestAnimationFrame(() => { resize(); centerCamera(); draw(); });
 
@@ -310,27 +313,58 @@
   function worldToScreen(p) { return { x: p.x * G.cam.z + G.cam.x, y: p.y * G.cam.z + G.cam.y }; }
   function screenToWorld(x, y) { return { x: (x - G.cam.x) / G.cam.z, y: (y - G.cam.y) / G.cam.z }; }
 
+  /* 星空 + 地形的離屏快取。鏡頭、畫布尺寸或戰場改變時才重建。 */
+  function staticLayer(b) {
+    const key = [cv.width, cv.height, Math.round(G.cam.x), Math.round(G.cam.y),
+      G.cam.z.toFixed(3), b.scn.id].join('|');
+    if (G._slKey === key && G._sl) return G._sl;
+
+    const off = G._sl && G._sl.width === cv.width && G._sl.height === cv.height
+      ? G._sl : document.createElement('canvas');
+    off.width = cv.width; off.height = cv.height;
+    const o = off.getContext('2d');
+
+    o.clearRect(0, 0, off.width, off.height);
+    if (G.starfield) o.drawImage(G.starfield, 0, 0);
+
+    const rad = HEXSZ * G.cam.z;
+    Object.keys(b.terrain).forEach(k => {
+      const h = H.parseKey(k);
+      const c = worldToScreen(H.toPixel(h, HEXSZ));
+      // 視野外略過
+      if (c.x < -rad * 2 || c.y < -rad * 2 || c.x > off.width + rad * 2 || c.y > off.height + rad * 2) return;
+      const pts = H.corners(h, HEXSZ).map(worldToScreen);
+
+      // 格底：極淡的深藍，讓戰場自背景中界定出來
+      o.beginPath();
+      pts.forEach((p, i) => i ? o.lineTo(p.x, p.y) : o.moveTo(p.x, p.y));
+      o.closePath();
+      o.fillStyle = 'rgba(18,28,42,0.34)';
+      o.fill();
+
+      Art.drawTerrainHex(o, b.terrain[k], pts, c.x, c.y, rad, h.q, h.r);
+
+      o.beginPath();
+      pts.forEach((p, i) => i ? o.lineTo(p.x, p.y) : o.moveTo(p.x, p.y));
+      o.closePath();
+      o.strokeStyle = 'rgba(145,180,210,0.17)';
+      o.lineWidth = 1;
+      o.stroke();
+    });
+
+    G._sl = off; G._slKey = key;
+    return off;
+  }
+
   function draw() {
     if (!ctx || !cv) return;
     if (G.boarding) { drawBoarding(); return; }
     const b = G.battle;
     ctx.clearRect(0, 0, cv.width, cv.height);
-    if (G.starfield) ctx.drawImage(G.starfield, 0, 0);
-    if (!b) return;
+    if (!b) { if (G.starfield) ctx.drawImage(G.starfield, 0, 0); return; }
 
-    // 地形格
-    Object.keys(b.terrain).forEach(k => {
-      const h = H.parseKey(k);
-      const terr = TERRAIN[b.terrain[k]];
-      const pts = H.corners(h, HEXSZ).map(worldToScreen);
-      ctx.beginPath();
-      pts.forEach((p, i) => i ? ctx.lineTo(p.x, p.y) : ctx.moveTo(p.x, p.y));
-      ctx.closePath();
-      if (terr.color) { ctx.fillStyle = terr.color; ctx.globalAlpha = 0.5; ctx.fill(); ctx.globalAlpha = 1; }
-      ctx.strokeStyle = 'rgba(140,165,190,0.16)';
-      ctx.lineWidth = 1;
-      ctx.stroke();
-    });
+    // 星空與地形不隨單位變動，快取為離屏圖層，只在鏡頭或尺寸改變時重畫
+    ctx.drawImage(staticLayer(b), 0, 0);
 
     // 勝利／脫離區
     const vz = (b.scn.victory && b.scn.victory.zone) || null;
@@ -379,7 +413,7 @@
       if (u.dead) return;
       const p = worldToScreen(H.toPixel(u, HEXSZ));
       const fc = FACTIONS[u.faction];
-      const size = HEXSZ * G.cam.z * 0.60;   // 小於格半徑，相鄰單位才不會黏成一團
+      const size = HEXSZ * G.cam.z * 0.70;   // 艦體輪廓已收窄，可放大仍不致相鄰重疊
 
       if (u.routed) ctx.globalAlpha = 0.35;
       Art.drawShip(ctx, u, p.x, p.y, size, fc, { glow: u === G.sel });
@@ -429,19 +463,72 @@
       if (f.kind === 'beam') {
         const a = worldToScreen(H.toPixel(f.from, HEXSZ));
         const b2 = worldToScreen(H.toPixel(f.to, HEXSZ));
-        ctx.globalAlpha = 1 - k;
-        ctx.strokeStyle = f.color; ctx.lineWidth = 5 * (1 - k) + 1;
-        ctx.shadowColor = f.color; ctx.shadowBlur = 16;
+        const rad = HEXSZ * G.cam.z;
+        // 光束分三層：外暈 → 主幹 → 白熱核心
+        ctx.save();
+        ctx.lineCap = 'round';
+        ctx.globalAlpha = (1 - k) * 0.35;
+        ctx.strokeStyle = f.color; ctx.lineWidth = rad * 0.34 * (1 - k * 0.5);
         ctx.beginPath(); ctx.moveTo(a.x, a.y); ctx.lineTo(b2.x, b2.y); ctx.stroke();
-        ctx.shadowBlur = 0; ctx.globalAlpha = 1;
+
+        ctx.globalAlpha = 1 - k;
+        ctx.strokeStyle = f.color; ctx.lineWidth = rad * 0.14 * (1 - k * 0.4);
+        ctx.shadowColor = f.color; ctx.shadowBlur = rad * 0.5;
+        ctx.beginPath(); ctx.moveTo(a.x, a.y); ctx.lineTo(b2.x, b2.y); ctx.stroke();
+
+        ctx.shadowBlur = 0;
+        ctx.globalAlpha = (1 - k) * 0.95;
+        ctx.strokeStyle = '#ffffff'; ctx.lineWidth = Math.max(1, rad * 0.05 * (1 - k));
+        ctx.beginPath(); ctx.moveTo(a.x, a.y); ctx.lineTo(b2.x, b2.y); ctx.stroke();
+
+        // 命中閃光
+        const fr = rad * 0.42 * (0.4 + k);
+        const fg = ctx.createRadialGradient(b2.x, b2.y, 0, b2.x, b2.y, fr);
+        fg.addColorStop(0, 'rgba(255,255,255,' + (1 - k) + ')');
+        fg.addColorStop(0.4, f.color);
+        fg.addColorStop(1, 'rgba(0,0,0,0)');
+        ctx.globalAlpha = 1 - k;
+        ctx.fillStyle = fg;
+        ctx.beginPath(); ctx.arc(b2.x, b2.y, fr, 0, Math.PI * 2); ctx.fill();
+        ctx.restore();
       } else if (f.kind === 'boom') {
         const p = worldToScreen(H.toPixel(f.at, HEXSZ));
-        const r = HEXSZ * G.cam.z * (0.3 + k * 1.1);
+        const rad = HEXSZ * G.cam.z;
+        ctx.save();
+        // 衝擊波環
+        ctx.globalAlpha = (1 - k) * 0.7;
+        ctx.strokeStyle = '#ffd9a0';
+        ctx.lineWidth = rad * 0.08 * (1 - k);
+        ctx.beginPath(); ctx.arc(p.x, p.y, rad * (0.2 + k * 1.5), 0, Math.PI * 2); ctx.stroke();
+
+        // 火球
+        const r = rad * (0.30 + k * 0.95);
         ctx.globalAlpha = 1 - k;
         const g = ctx.createRadialGradient(p.x, p.y, 0, p.x, p.y, r);
-        g.addColorStop(0, '#fff2c0'); g.addColorStop(0.4, '#ff9d3c'); g.addColorStop(1, 'rgba(255,60,20,0)');
-        ctx.fillStyle = g; ctx.beginPath(); ctx.arc(p.x, p.y, r, 0, Math.PI * 2); ctx.fill();
-        ctx.globalAlpha = 1;
+        g.addColorStop(0, '#fffbe8');
+        g.addColorStop(0.25, '#ffd16a');
+        g.addColorStop(0.55, '#ff7a2c');
+        g.addColorStop(1, 'rgba(180,40,10,0)');
+        ctx.fillStyle = g;
+        ctx.beginPath(); ctx.arc(p.x, p.y, r, 0, Math.PI * 2); ctx.fill();
+
+        // 碎片
+        if (!f.debris) {
+          f.debris = [];
+          for (let i = 0; i < 12; i++) {
+            const a = Math.random() * Math.PI * 2;
+            f.debris.push({ a, v: 0.8 + Math.random() * 1.5, s: 0.5 + Math.random() });
+          }
+        }
+        ctx.globalAlpha = Math.max(0, 1 - k * 1.3);
+        ctx.fillStyle = '#ffcf8a';
+        f.debris.forEach(d => {
+          const dist = rad * d.v * k * 1.6;
+          const x = p.x + Math.cos(d.a) * dist, y = p.y + Math.sin(d.a) * dist;
+          const sz = Math.max(0.8, rad * 0.055 * d.s * (1 - k));
+          ctx.beginPath(); ctx.arc(x, y, sz, 0, Math.PI * 2); ctx.fill();
+        });
+        ctx.restore();
       } else if (f.kind === 'text') {
         const p = worldToScreen(H.toPixel(f.at, HEXSZ));
         ctx.globalAlpha = 1 - k;

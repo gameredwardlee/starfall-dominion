@@ -97,12 +97,78 @@ const CHARACTERS = {
   oyelaran: { id:'oyelaran', name:'費米·奧耶拉蘭', rank:'共和軍 上校', faction:'republic', tag:'參謀',
     bio:'薇斯特的作戰參謀。能在十分鐘內算出任何方案的傷亡人數，並且堅持每次都唸出來給長官聽。',
     traitName:'戰場測算', traitDesc:'我方單位對敵側面／背面攻擊的加成提高 10%。', palette:['#4e9ecf','#9fd4f0','#18242c'] },
-  tanaka_free: { id:'nakamura', name:'中村 久遠', rank:'共和軍 少校', faction:'republic', tag:'艦內防衛',
+  nakamura: { id:'nakamura', name:'中村 久遠', rank:'共和軍 少校', faction:'republic', tag:'艦內防衛',
     bio:'艦內保安隊長。主張走廊比星空重要——因為艦隊是在走廊上丟掉的。',
     traitName:'封艙固守', traitDesc:'防守白刃戰時，艙門耐久 +50%。', palette:['#3d87b5','#86c4e4','#18242c'] },
   brandt: { id:'brandt', name:'席拉·布蘭特議長', rank:'共和聯邦 最高評議會議長', faction:'republic', tag:'政治',
     bio:'第四任期的議長。她很清楚遠征會失敗，但更清楚不遠征會落選。',
     traitName:'政治命令', traitDesc:'（敵對效果）我方被強制在指定回合內達成目標。', palette:['#6f8fa8','#b4cddd','#18242c'] }
+};
+
+/* ── 人物外貌 ─────────────────────────────
+ * 供程序化肖像繪製使用。每位角色的髮型、眼色、眉形、表情與軍裝皆不同，
+ * 目的是「看得出是誰」，而非寫實。
+ *   style  髮型：swept 斜分 / back 後梳 / crop 平頭 / tied 束起 / bob 鮑伯 / short 短髮
+ *   mouth  嘴型：smirk 似笑非笑 / flat 平 / firm 抿 / thin 薄 / soft 柔
+ *   cap    軍帽：peaked 大盤帽 / side 船形帽 / none 無
+ */
+const FACES = {
+  horst: {
+    skin:'#edccab', shade:'#cfa782',
+    hair:'#e8d079', hairDark:'#ad8f3c', style:'swept',
+    eye:'#d8a33c', browAngle:-0.20, browThick:1.0, lidHeavy:0.1,
+    mouth:'smirk', jaw:0.96, age:0.05, cap:'none', facial:'none', scar:false, fem:false,
+    collar:'#d9a441'
+  },
+  vest: {
+    skin:'#e3bb96', shade:'#c29876',
+    hair:'#4a3a30', hairDark:'#2c211b', style:'tied',
+    eye:'#7f93a4', browAngle:0.02, browThick:0.85, lidHeavy:0.35,
+    mouth:'flat', jaw:0.92, age:0.30, cap:'none', facial:'none', scar:false, fem:true,
+    collar:'#4e9ecf', eyebag:true
+  },
+  reuss: {
+    skin:'#d8ab84', shade:'#b58a66',
+    hair:'#9aa0a4', hairDark:'#6d7276', style:'crop',
+    eye:'#6b7a66', browAngle:-0.06, browThick:1.45, lidHeavy:0.4,
+    mouth:'firm', jaw:1.10, age:0.72, cap:'peaked', facial:'moustache', scar:false, fem:false,
+    collar:'#b9893a'
+  },
+  dalmar: {
+    skin:'#c89468', shade:'#a1734d',
+    hair:'#2b2320', hairDark:'#171210', style:'crop',
+    eye:'#8a5a30', browAngle:-0.26, browThick:1.25, lidHeavy:0.25,
+    mouth:'firm', jaw:1.08, age:0.25, cap:'side', facial:'stubble', scar:true, fem:false,
+    collar:'#a8703a'
+  },
+  kessler: {
+    skin:'#e6c3a6', shade:'#c4a083',
+    hair:'#cdd2d8', hairDark:'#9aa0a8', style:'back',
+    eye:'#8e7bb5', browAngle:-0.10, browThick:0.9, lidHeavy:0.45,
+    mouth:'thin', jaw:1.00, age:0.80, cap:'peaked', facial:'none', scar:false, fem:false,
+    collar:'#8e7bb5'
+  },
+  oyelaran: {
+    skin:'#8a5a3c', shade:'#6b4229',
+    hair:'#1d1613', hairDark:'#0f0b09', style:'crop',
+    eye:'#4a3b30', browAngle:-0.04, browThick:1.1, lidHeavy:0.2,
+    mouth:'flat', jaw:1.00, age:0.30, cap:'none', facial:'none', scar:false, fem:false,
+    collar:'#4e9ecf'
+  },
+  nakamura: {
+    skin:'#e5c09c', shade:'#c29d7b',
+    hair:'#201b18', hairDark:'#100d0b', style:'short',
+    eye:'#3b322c', browAngle:-0.08, browThick:1.05, lidHeavy:0.25,
+    mouth:'firm', jaw:1.02, age:0.22, cap:'none', facial:'none', scar:false, fem:false,
+    collar:'#3d87b5'
+  },
+  brandt: {
+    skin:'#e8c6a8', shade:'#c6a386',
+    hair:'#ddd6c4', hairDark:'#a9a090', style:'bob',
+    eye:'#6f8fa8', browAngle:0.08, browThick:0.75, lidHeavy:0.3,
+    mouth:'soft', jaw:0.90, age:0.62, cap:'none', facial:'none', scar:false, fem:true,
+    collar:'#6f8fa8'
+  }
 };
 
 /* ── 艦種 ─────────────────────────────── */
@@ -167,4 +233,4 @@ const TROOP_CLASSES = {
 };
 
 /* 以全域方式輸出，確保在 Android WebView 的 file:// 情境下也能載入 */
-window.GAMEDATA = { LORE, FACTIONS, CHARACTERS, SHIP_CLASSES, FORMATIONS, TERRAIN, TROOP_CLASSES };
+window.GAMEDATA = { LORE, FACTIONS, CHARACTERS, FACES, SHIP_CLASSES, FORMATIONS, TERRAIN, TROOP_CLASSES };
