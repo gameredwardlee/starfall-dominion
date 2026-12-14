@@ -1,0 +1,77 @@
+name: Build APK
+
+on:
+  push:
+    branches: [ main ]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Run game logic self-test
+        run: node selftest.js
+
+      - name: Stage web game into Android assets
+        run: |
+          set -eux
+          ASSETS=android/app/src/main/assets
+          rm -rf "$ASSETS"
+          mkdir -p "$ASSETS"
+          cp index.html style.css "$ASSETS"/
+          cp data.js hex.js art.js fleet.js ai.js boarding.js story.js main.js "$ASSETS"/
+          cp manifest.webmanifest icon-192.png icon-512.png "$ASSETS"/
+          ls -la "$ASSETS"
+
+      - name: Build debug APK
+        working-directory: android
+        run: gradle assembleDebug --no-daemon --stacktrace
+
+      - name: Locate APK
+        id: apk
+        run: |
+          set -eux
+          APK=$(find android/app/build/outputs/apk -name '*.apk' | head -1)
+          test -n "$APK"
+          cp "$APK" starfall-dominion.apk
+          echo "path=starfall-dominion.apk" >> "$GITHUB_OUTPUT"
+
+      - name: Upload APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: starfall-dominion-apk
+          path: starfall-dominion.apk
+          if-no-files-found: error
+
+      - name: Publish release
+        if: github.ref == 'refs/heads/main'
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: build-${{ github.run_number }}
+          name: 星環霸權 build ${{ github.run_number }}
+          body: |
+            安裝用 APK（debug 簽章）。
+
+            手機安裝方式：下載下方的 `starfall-dominion.apk`，
+            開啟時若出現提示，允許「安裝未知來源的應用程式」即可。
+          files: starfall-dominion.apk
+          generate_release_notes: false

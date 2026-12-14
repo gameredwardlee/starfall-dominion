@@ -1,0 +1,15 @@
+# 建置產出
+android/app/build/
+android/build/
+android/.gradle/
+android/local.properties
+android/app/src/main/assets/
+*.apk
+
+# 校準中間檔
+tuning*.json
+
+# 系統
+node_modules/
+.DS_Store
+*.log
