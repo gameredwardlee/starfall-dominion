@@ -151,10 +151,10 @@
       ctx.restore();
     }
 
-    const g = ctx.createLinearGradient(0, -size * 0.4, 0, size * 0.4);
+    const g = ctx.createLinearGradient(0, -size * 0.4, 0, size * 0.45);
     g.addColorStop(0, facColors.accent);
-    g.addColorStop(0.45, facColors.color);
-    g.addColorStop(1, facColors.hull);
+    g.addColorStop(0.55, facColors.color);
+    g.addColorStop(1, facColors.colorDim);   // 收在中間調而非最深的艦體色，避免整艘艦看起來發褐
     ctx.fillStyle = g;
     ctx.strokeStyle = facColors.hull;
     ctx.lineWidth = Math.max(1, size * 0.045);
@@ -202,20 +202,64 @@
     ctx.fillRect(w * 0.27, -h * 0.20, w * 0.13, h * 0.035);
     ctx.restore();
 
-    // 頭部剪影
+    // 頭部剪影 + 軍帽（以種子決定帽型與配章，讓每位人物有別）
+    const capStyle = Math.floor(rnd() * 3);
     ctx.save();
     ctx.translate(w / 2, h * 0.70);
     ctx.fillStyle = '#0d1016';
     ctx.strokeStyle = c2; ctx.lineWidth = Math.max(1, w * 0.014);
+
+    // 頸與衣領
     ctx.beginPath();
-    ctx.ellipse(0, -h * 0.20, w * 0.145, h * 0.185, 0, 0, Math.PI * 2);
-    ctx.fill(); ctx.stroke();
-    // 頸
-    ctx.beginPath();
-    ctx.moveTo(-w * 0.055, -h * 0.05); ctx.lineTo(w * 0.055, -h * 0.05);
-    ctx.lineTo(w * 0.07, -h * 0.00); ctx.lineTo(-w * 0.07, -h * 0.00);
+    ctx.moveTo(-w * 0.058, -h * 0.055); ctx.lineTo(w * 0.058, -h * 0.055);
+    ctx.lineTo(w * 0.075, h * 0.005); ctx.lineTo(-w * 0.075, h * 0.005);
     ctx.closePath(); ctx.fill(); ctx.stroke();
+
+    // 頭
+    ctx.beginPath();
+    ctx.ellipse(0, -h * 0.205, w * 0.142, h * 0.182, 0, 0, Math.PI * 2);
+    ctx.fill(); ctx.stroke();
+
+    // 軍帽
+    ctx.fillStyle = c3;
+    ctx.strokeStyle = c1;
+    if (capStyle === 0) {
+      // 大盤帽
+      ctx.beginPath();
+      ctx.ellipse(0, -h * 0.300, w * 0.175, h * 0.072, 0, Math.PI, 0);
+      ctx.closePath(); ctx.fill(); ctx.stroke();
+      ctx.beginPath();
+      ctx.ellipse(0, -h * 0.300, w * 0.215, h * 0.026, 0, 0, Math.PI);
+      ctx.closePath(); ctx.fill(); ctx.stroke();
+    } else if (capStyle === 1) {
+      // 船形帽
+      ctx.beginPath();
+      ctx.moveTo(-w * 0.155, -h * 0.292);
+      ctx.quadraticCurveTo(0, -h * 0.400, w * 0.155, -h * 0.292);
+      ctx.quadraticCurveTo(0, -h * 0.330, -w * 0.155, -h * 0.292);
+      ctx.closePath(); ctx.fill(); ctx.stroke();
+    } else {
+      // 無帽：額前髮際線
+      ctx.beginPath();
+      ctx.moveTo(-w * 0.140, -h * 0.292);
+      ctx.quadraticCurveTo(0, -h * 0.385, w * 0.140, -h * 0.292);
+      ctx.quadraticCurveTo(0, -h * 0.318, -w * 0.140, -h * 0.292);
+      ctx.closePath(); ctx.fill(); ctx.stroke();
+    }
+
+    // 帽章／領章
+    ctx.fillStyle = c1;
+    ctx.beginPath();
+    ctx.arc(0, -h * 0.318, w * 0.022, 0, Math.PI * 2);
+    ctx.fill();
     ctx.restore();
+
+    // 暗角，讓人物自背景中浮出
+    const vg = ctx.createRadialGradient(w / 2, h * 0.45, w * 0.18, w / 2, h * 0.5, w * 0.78);
+    vg.addColorStop(0, 'rgba(0,0,0,0)');
+    vg.addColorStop(1, 'rgba(0,0,0,0.55)');
+    ctx.fillStyle = vg;
+    ctx.fillRect(0, 0, w, h);
 
     // 邊框
     ctx.strokeStyle = c1; ctx.globalAlpha = 0.8;

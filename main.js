@@ -48,6 +48,20 @@
     } catch (e) { G.progress = {}; }
   }
 
+  /* 依實際顯示尺寸與螢幕密度配置畫布，確保肖像不被拉伸且邊緣清晰 */
+  function drawPortraitFitted(canvas, palette, seed) {
+    if (!canvas) return;
+    const r = canvas.getBoundingClientRect();
+    const w = Math.round(r.width || canvas.width || 170);
+    const h = Math.round(r.height || canvas.height || 190);
+    const d = Math.min(window.devicePixelRatio || 1, 2);
+    canvas.width = Math.round(w * d);
+    canvas.height = Math.round(h * d);
+    const c = canvas.getContext('2d');
+    c.setTransform(d, 0, 0, d, 0, 0);
+    Art.drawPortrait(c, w, h, palette, seed);
+  }
+
   /* ── 畫布 ───────────────────────────── */
   function resize() {
     if (!cv) return;
@@ -109,7 +123,7 @@
       <button class="btn ghost" id="btnBackTitle">返回</button></div>`;
     el.querySelectorAll('.fportrait').forEach(c => {
       const hero = CHARACTERS[c.dataset.hero];
-      Art.drawPortrait(c.getContext('2d'), 180, 200, hero.palette, hero.id);
+      drawPortraitFitted(c, hero.palette, hero.id);
     });
     el.querySelectorAll('.sel-f').forEach(b => {
       b.onclick = () => { G.routeId = b.dataset.f; buildMap(); show('map'); };
@@ -247,8 +261,7 @@
         <div class="dtext">${l.text}</div>
         <div class="dhint">點擊繼續　${G.dlgIdx + 1} / ${G.dlgQueue.length}</div>
       </div>`;
-    const pc = screens.dialogue.querySelector('.dportrait');
-    Art.drawPortrait(pc.getContext('2d'), 200, 230, c.palette, l.who || 'x');
+    drawPortraitFitted(screens.dialogue.querySelector('.dportrait'), c.palette, l.who || 'x');
     screens.dialogue.onclick = () => { G.dlgIdx++; renderDialogue(); };
   }
 
@@ -268,18 +281,29 @@
     }
   }
 
+  /* HUD 覆蓋在畫布上方與下方，置中時必須扣掉，否則底部的我方艦隊會被遮住 */
+  function viewInsets() {
+    const topEl = $('hudTop'), botEl = $('hudBot');
+    const t = topEl ? topEl.getBoundingClientRect().height : 60;
+    const bt = botEl ? botEl.getBoundingClientRect().height : 150;
+    return { top: (t + 10) * dpr, bottom: (bt + 10) * dpr };
+  }
+
   function centerCamera() {
     const b = G.battle; if (!b || !cv) return;
     let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
     Object.keys(b.terrain).forEach(k => {
-      const h = H.parseKey(k), p = H.toPixel(h, 40);
+      const h = H.parseKey(k), p = H.toPixel(h, HEXSZ);
       minX = Math.min(minX, p.x); maxX = Math.max(maxX, p.x);
       minY = Math.min(minY, p.y); maxY = Math.max(maxY, p.y);
     });
-    const w = maxX - minX + 120, hh = maxY - minY + 120;
-    G.cam.z = Math.min(cv.width / w, cv.height / hh);
-    G.cam.x = cv.width / 2 - (minX + maxX) / 2 * G.cam.z;
-    G.cam.y = cv.height / 2 - (minY + maxY) / 2 * G.cam.z;
+    const ins = viewInsets();
+    const availW = cv.width;
+    const availH = Math.max(120, cv.height - ins.top - ins.bottom);
+    const w = maxX - minX + HEXSZ * 2.4, hh = maxY - minY + HEXSZ * 2.4;
+    G.cam.z = Math.max(0.3, Math.min(2.2, Math.min(availW / w, availH / hh)));
+    G.cam.x = availW / 2 - (minX + maxX) / 2 * G.cam.z;
+    G.cam.y = ins.top + availH / 2 - (minY + maxY) / 2 * G.cam.z;
   }
 
   const HEXSZ = 40;
@@ -355,7 +379,7 @@
       if (u.dead) return;
       const p = worldToScreen(H.toPixel(u, HEXSZ));
       const fc = FACTIONS[u.faction];
-      const size = HEXSZ * G.cam.z * 0.78;
+      const size = HEXSZ * G.cam.z * 0.60;   // 小於格半徑，相鄰單位才不會黏成一團
 
       if (u.routed) ctx.globalAlpha = 0.35;
       Art.drawShip(ctx, u, p.x, p.y, size, fc, { glow: u === G.sel });

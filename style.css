@@ -48,8 +48,9 @@ html,body{margin:0;padding:0;height:100%;overflow:hidden;background:var(--bg);co
 /* ── 陣營卡 ─────────────────────── */
 .fcard{border:1px solid var(--line);border-left:3px solid var(--fc);border-radius:13px;
   background:linear-gradient(150deg,var(--panel),#0c111a);margin-bottom:18px;overflow:hidden}
-.fportrait{display:block;width:100%;height:auto;max-height:210px;object-fit:cover;
-  border-bottom:1px solid var(--line)}
+/* 固定比例，避免畫布被拉伸變形（canvas 的點陣內容不受 object-fit 保護） */
+.fportrait{display:block;width:170px;height:190px;margin:16px auto 2px;
+  border:1px solid var(--line);border-radius:10px}
 .fbody{padding:15px 15px 13px}
 .fname{font-size:19px;font-weight:800;color:var(--fa);letter-spacing:.06em}
 .fmotto{font-size:12px;color:var(--ink3);margin:3px 0 12px;font-style:italic}
@@ -111,8 +112,9 @@ html,body{margin:0;padding:0;height:100%;overflow:hidden;background:var(--bg);co
 #scr-dialogue{background:radial-gradient(circle at 50% 35%,#131c2a,#06080f 70%);
   align-items:center;justify-content:center;cursor:pointer}
 .dlg{text-align:center;padding:24px;max-width:460px;width:100%}
-.dportrait{width:min(200px,46vw);height:auto;border-radius:12px;border:1px solid var(--line);
-  margin-bottom:14px}
+/* 寬高都寫定，避免改動 canvas 尺寸屬性後與 height:auto 互相牽動 */
+.dportrait{width:min(190px,44vw);height:min(219px,50.6vw);border-radius:12px;
+  border:1px solid var(--line);margin-bottom:14px}
 .dname{font-size:19px;font-weight:800;letter-spacing:.06em}
 .drank{font-size:11px;color:var(--ink3);margin-top:2px;letter-spacing:.1em}
 .dtext{margin:18px auto 0;font-size:16px;line-height:2.05;color:var(--ink);max-width:420px;
